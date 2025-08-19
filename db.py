@@ -20,13 +20,7 @@ if not MONGO_URI:
 
 try:
     # Create MongoDB client
-    client = MongoClient(
-        MONGO_URI,
-        tls=True,
-        server_api=ServerApi('1'),
-        tlsAllowInvalidCertificates=True,
-        tlsInsecure=True,
-    )
+    client = MongoClient(MONGO_URI)
 
     # Test the connection
     client.admin.command("ping")
