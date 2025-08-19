@@ -1,8 +1,8 @@
-fastapi
-uvicorn
-pymongo
-python-dotenv
-requests
-apscheduler
-pytz
-pydantic
+    fastapi
+    uvicorn
+    pymongo
+    python-dotenv
+    requests
+    apscheduler
+    pytz
+    pydantic

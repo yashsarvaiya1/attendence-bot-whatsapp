@@ -1,12 +1,13 @@
 # utils/parser.py
 import re
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Tuple
 
 def parse_attendance_message(message: str) -> Dict[str, Dict[str, Any]]:
     """
     Parse attendance message and return structured data.
     
     Accepts formats like:
+    - "kishan - 10 - in, sanat - 9:30 - in, kishan - 16 - out"
     - "Kishan 9 in"
     - "Kishan 09:00 in"
     - "sanat 10:30 out"
@@ -15,8 +16,8 @@ def parse_attendance_message(message: str) -> Dict[str, Dict[str, Any]]:
     
     Returns:
     {
-        "kishan": {"time": "09:00", "type": "in"},
-        "sanat": {"time": "10:30", "type": "out"},
+        "kishan": {"time": "10:00", "type": "in"},
+        "sanat": {"time": "09:30", "type": "in"},
         "akshay": {"status": "absent"}
     }
     """
@@ -40,20 +41,20 @@ def parse_attendance_message(message: str) -> Dict[str, Dict[str, Any]]:
     
     return parsed_data
 
-def parse_single_entry(entry: str) -> Optional[tuple]:
+def parse_single_entry(entry: str) -> Optional[Tuple[str, Dict[str, Any]]]:
     """Parse a single attendance entry"""
     entry = entry.strip().lower()
     
-    # Pattern for absent: "name absent"
-    absent_pattern = r'^(\w+)\s+absent$'
+    # Pattern for absent: "name absent" or "name - absent"
+    absent_pattern = r'^(\w+)(?:\s*-\s*|\s+)absent$'
     absent_match = re.match(absent_pattern, entry)
     if absent_match:
         name = absent_match.group(1)
         return (name, {"status": "absent"})
     
-    # Pattern for in/out with time: "name time in/out"
-    # Matches: "kishan 9 in", "kishan 09:00 in", "sanat 10:30 out"
-    time_pattern = r'^(\w+)\s+(\d{1,2}(?::\d{2})?)\s+(in|out)$'
+    # Enhanced pattern for in/out with time and dash separator
+    # Matches: "kishan - 10 - in", "kishan 9 in", "kishan - 09:00 - in", "sanat 10:30 out"
+    time_pattern = r'^(\w+)(?:\s*-\s*|\s+)(\d{1,2}(?::\d{2})?)(?:\s*-\s*|\s+)(in|out)$'
     time_match = re.match(time_pattern, entry)
     if time_match:
         name = time_match.group(1)
@@ -102,12 +103,12 @@ def normalize_time(time_str: str) -> Optional[str]:
     
     return None
 
-def validate_attendance_format(message: str) -> tuple[bool, str]:
+def validate_attendance_format(message: str) -> Tuple[bool, str]:
     """
     Validate attendance message format and return validation result.
     
     Returns:
-        (is_valid, error_message)
+        tuple: (is_valid, error_message)
     """
     if not message or not message.strip():
         return False, "Empty message"
@@ -123,19 +124,27 @@ def validate_attendance_format(message: str) -> tuple[bool, str]:
 def test_parser():
     """Test the parser with various inputs"""
     test_cases = [
+        "kishan - 10 - in, sanat - 9:30 - in, kishan - 16 - out",
         "Kishan 9 in",
+        "kishan - 9 - in",  
         "Kishan 09:00 in",
         "sanat 10:30 out",
         "Akshay absent",
+        "akshay - absent",
         "Kishan 9 in, Sanat 10:30 out, Akshay absent",
         "kishan 9 in\nsaket 10 out\nrahul absent",
+        "kishan - 10 - in, sanat - 9:30 - in",
         "invalid format",
         "",
     ]
     
+    print("Testing Parser:")
+    print("=" * 50)
     for test in test_cases:
         result = parse_attendance_message(test)
-        print(f"Input: '{test}' -> Output: {result}")
+        print(f"Input: '{test}'")
+        print(f"Output: {result}")
+        print("-" * 30)
 
 if __name__ == "__main__":
     test_parser()

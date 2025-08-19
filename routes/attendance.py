@@ -23,12 +23,14 @@ async def submit_attendance(message: str):
         today = datetime.now(pytz.timezone("Asia/Kolkata")).strftime("%Y-%m-%d")
         
         # Update attendance records
-        result = update_attendance_records(today, parsed_data)
+        result, current_records = update_attendance_records_with_status(today, parsed_data)
         
         return {
             "status": "success",
             "date": today,
             "updated_records": list(parsed_data.keys()),
+            "current_status": {name: {"in_time": record.in_time, "out_time": record.out_time, "status": record.status} 
+                             for name, record in current_records.items()},
             "message": f"Updated attendance for {len(parsed_data)} person(s)"
         }
         
@@ -95,6 +97,51 @@ async def get_attendance_summary(date: str):
         
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+def update_attendance_records_with_status(date: str, parsed_data: Dict[str, Dict[str, Any]]) -> tuple[bool, Dict[str, Any]]:
+    """Update attendance records in database and return success status with current records"""
+    try:
+        # Get existing document or create new one
+        existing_doc = attendance_collection.find_one({"date": date})
+        
+        if existing_doc:
+            daily_attendance = DailyAttendance(**existing_doc)
+        else:
+            daily_attendance = DailyAttendance(date=date, records={})
+        
+        # Update records (latest write wins)
+        for name, data in parsed_data.items():
+            name_key = name.lower()
+            
+            if name_key not in daily_attendance.records:
+                daily_attendance.records[name_key] = AttendanceRecord()
+            
+            record = daily_attendance.records[name_key]
+            
+            # Update based on parsed data
+            if data.get("status") == "absent":
+                record.status = "absent"
+                record.in_time = None
+                record.out_time = None
+            else:
+                record.status = "present"
+                if data.get("type") == "in":
+                    record.in_time = data.get("time")
+                elif data.get("type") == "out":
+                    record.out_time = data.get("time")
+        
+        # Save to database using upsert
+        attendance_collection.replace_one(
+            {"date": date},
+            daily_attendance.dict(),
+            upsert=True
+        )
+        
+        return True, daily_attendance.records
+        
+    except Exception as e:
+        print(f"Error updating attendance records: {e}")
+        return False, {}
 
 def update_attendance_records(date: str, parsed_data: Dict[str, Dict[str, Any]]) -> bool:
     """Update attendance records in database"""

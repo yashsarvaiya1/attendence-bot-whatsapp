@@ -36,30 +36,78 @@ class SchedulerService:
             doc = attendance_collection.find_one({"date": today})
             
             if not doc:
-                message = f"No attendance records found for {today}."
+                message = f"📊 Daily Summary - {today}\n\n❌ No attendance records found for today."
                 self.whatsapp_service.send_message(message)
                 logger.info(f"No records found for {today}")
                 return
 
             attendance = DailyAttendance(**doc)
-            summary_lines = [f"📊 Attendance Summary for {today}:", ""]
+            
+            # Create comprehensive summary
+            summary_lines = [
+                f"📊 DAILY ATTENDANCE SUMMARY",
+                f"📅 Date: {today}",
+                f"👥 Total Records: {len(attendance.records)}",
+                "━━━━━━━━━━━━━━━━━━━━━━━━",
+                ""
+            ]
             
             if not attendance.records:
-                summary_lines.append("No attendance records submitted today.")
+                summary_lines.append("❌ No attendance records submitted today.")
             else:
+                # Separate present and absent
+                present_records = []
+                absent_records = []
+                incomplete_records = []
+                
                 for name, record in attendance.records.items():
                     if record.status == "absent":
-                        summary_lines.append(f"❌ {name.capitalize()} - absent")
+                        absent_records.append(name.capitalize())
+                    elif record.in_time and record.out_time:
+                        # Complete record
+                        present_records.append(f"{name.capitalize()}: {record.in_time} → {record.out_time}")
                     else:
-                        in_time = record.in_time or "N/A"
-                        out_time = record.out_time or "N/A"
-                        summary_lines.append(f"✅ {name.capitalize()} - {in_time} - {out_time}")
+                        # Incomplete record
+                        in_time = record.in_time or "❓"
+                        out_time = record.out_time or "❓"
+                        incomplete_records.append(f"{name.capitalize()}: IN {in_time} | OUT {out_time}")
+                
+                # Add complete records
+                if present_records:
+                    summary_lines.append("✅ COMPLETE RECORDS:")
+                    for record in present_records:
+                        summary_lines.append(f"  • {record}")
+                    summary_lines.append("")
+                
+                # Add incomplete records
+                if incomplete_records:
+                    summary_lines.append("⚠️ INCOMPLETE RECORDS:")
+                    for record in incomplete_records:
+                        summary_lines.append(f"  • {record}")
+                    summary_lines.append("")
+                
+                # Add absent records
+                if absent_records:
+                    summary_lines.append("❌ ABSENT:")
+                    for name in absent_records:
+                        summary_lines.append(f"  • {name}")
+                    summary_lines.append("")
+                
+                # Add statistics
+                summary_lines.append("📈 STATISTICS:")
+                summary_lines.append(f"  • Present: {len(present_records) + len(incomplete_records)}")
+                summary_lines.append(f"  • Absent: {len(absent_records)}")
+                summary_lines.append(f"  • Complete Records: {len(present_records)}")
+                summary_lines.append(f"  • Incomplete: {len(incomplete_records)}")
+            
+            summary_lines.append("━━━━━━━━━━━━━━━━━━━━━━━━")
+            summary_lines.append("📱 End of Daily Summary")
             
             summary = "\n".join(summary_lines)
             success = self.whatsapp_service.send_message(summary)
             
             if success:
-                logger.info(f"Daily summary sent for {today}")
+                logger.info(f"Comprehensive daily summary sent for {today}")
             else:
                 logger.error(f"Failed to send daily summary for {today}")
                 
@@ -73,7 +121,7 @@ class SchedulerService:
             self.scheduler.add_job(
                 self.send_reminder,
                 trigger=CronTrigger(hour=10, minute=0, timezone=self.timezone),
-                args=["⏰ Good morning! Please submit today's attendance.\n\nFormat: Name Time in/out."],
+                args=["⏰ Good morning! Please submit today's attendance.\n\nFormat: Name Time in/out\nExample: Kishan 9 in, Sanat 10:30 out, Akshay absent"],
                 id="morning_reminder",
                 replace_existing=True
             )
@@ -82,7 +130,7 @@ class SchedulerService:
             self.scheduler.add_job(
                 self.send_reminder,
                 trigger=CronTrigger(hour=17, minute=0, timezone=self.timezone),
-                args=["submit attendance! Don't forget to mark out time."],
+                args=["⚠️ Last chance to submit attendance! Don't forget to mark your out time."],
                 id="evening_reminder",
                 replace_existing=True
             )
@@ -90,7 +138,7 @@ class SchedulerService:
             # 5:30 PM daily summary
             self.scheduler.add_job(
                 self.send_summary,
-                trigger=CronTrigger(hour=17, minute=30, timezone=self.timezone),
+                trigger=CronTrigger(hour=00, minute=16, timezone=self.timezone),
                 id="daily_summary",
                 replace_existing=True
             )
