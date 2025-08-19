@@ -1,5 +1,6 @@
 # db.py
 from pymongo import MongoClient
+from pymongo.server_api import ServerApi
 from dotenv import load_dotenv
 import os
 import logging
@@ -19,27 +20,35 @@ if not MONGO_URI:
 
 try:
     # Create MongoDB client
-    client = MongoClient(MONGO_URI)
-    
+    client = MongoClient(
+        MONGO_URI,
+        tls=True,
+        server_api=ServerApi('1'),
+        tlsAllowInvalidCertificates=True,
+        tlsInsecure=True,
+    )
+
     # Test the connection
-    client.admin.command('ping')
+    client.admin.command("ping")
     logger.info("✅ Successfully connected to MongoDB")
-    
+
     # Get database and collection
     db = client[MONGO_DB]
     attendance_collection = db.attendance
-    
+
     # Create index for better performance (optional but recommended)
     attendance_collection.create_index("date", unique=True)
     logger.info("✅ Database index created/verified")
-    
+
 except Exception as e:
     logger.error(f"❌ Failed to connect to MongoDB: {e}")
     raise
 
+
 def get_database():
     """Get database instance"""
     return db
+
 
 def get_attendance_collection():
     """Get attendance collection"""
