@@ -1,4 +1,3 @@
-# routes/webhook.py
 from fastapi import APIRouter, Request, HTTPException
 from dotenv import load_dotenv
 import os
@@ -19,9 +18,11 @@ router = APIRouter()
 
 # Authorized WhatsApp numbers (add your number here)
 AUTHORIZED_WA_IDS = [os.getenv("WHATSAPP_TO", "918511383287")]
+# For debugging, allow all numbers temporarily (comment out in production)
+# AUTHORIZED_WA_IDS = []
 
-# WhatsApp webhook verification token (set this in your .env)
-WEBHOOK_VERIFY_TOKEN = os.getenv("WEBHOOK_VERIFY_TOKEN", "your_verification_token_here")
+# WhatsApp webhook verification token
+WEBHOOK_VERIFY_TOKEN = os.getenv("WEBHOOK_VERIFY_TOKEN", "attendance_bot_secure_token_2024")
 
 whatsapp_service = WhatsAppService()
 
@@ -29,12 +30,11 @@ whatsapp_service = WhatsAppService()
 async def verify_webhook(request: Request):
     """Verify WhatsApp webhook"""
     try:
-        # Get query parameters
         mode = request.query_params.get("hub.mode")
         token = request.query_params.get("hub.verify_token")
         challenge = request.query_params.get("hub.challenge")
         
-        # Verify the webhook
+        logger.info(f"Verifying webhook: mode={mode}, token={token}, challenge={challenge}")
         if mode == "subscribe" and token == WEBHOOK_VERIFY_TOKEN:
             logger.info("Webhook verified successfully")
             return int(challenge)
@@ -54,91 +54,62 @@ async def handle_webhook(request: Request):
         logger.info(f"📨 Received webhook: {body}")
         
         # Process webhook data
-        if "entry" in body:
-            for entry in body["entry"]:
-                if "changes" in entry:
-                    for change in entry["changes"]:
-                        if change.get("field") == "messages":
-                            await process_messages_async(change.get("value", {}))
+        if "entry" not in body:
+            logger.error("Invalid webhook payload: missing 'entry'")
+            whatsapp_service.send_message("❌ Error: Invalid webhook payload received.")
+            return {"status": "error", "message": "Invalid payload"}
+        
+        for entry in body["entry"]:
+            if "changes" not in entry:
+                logger.error("Invalid webhook payload: missing 'changes'")
+                continue
+            for change in entry["changes"]:
+                if change.get("field") != "messages":
+                    logger.info(f"Ignoring non-message change: {change.get('field')}")
+                    continue
+                await process_messages_async(change.get("value", {}))
         
         return {"status": "ok"}
         
     except Exception as e:
-        logger.error(f"❌ Error handling webhook: {e}")
-        raise HTTPException(status_code=500, detail="Internal Server Error")
+        logger.error(f"❌ Error handling webhook: {e}", exc_info=True)
+        whatsapp_service.send_message(f"❌ Server error: Unable to process message. Please try again.")
+        return {"status": "error", "message": str(e)}
 
 async def process_messages_async(value: dict):
     """Process incoming WhatsApp messages asynchronously"""
     try:
         messages = value.get("messages", [])
+        if not messages:
+            logger.info("No messages in webhook payload")
+            whatsapp_service.send_message("❌ No messages found in webhook payload.")
+            return
         
         for message in messages:
-            # Extract message details
             from_number = message.get("from", "")
             message_type = message.get("type", "")
-            
             logger.info(f"📱 Message from {from_number}, type: {message_type}")
             
-            # Check if sender is authorized
-            if from_number not in AUTHORIZED_WA_IDS:
+            # Skip unauthorized numbers (commented for debugging)
+            if AUTHORIZED_WA_IDS and from_number not in AUTHORIZED_WA_IDS:
                 logger.warning(f"⚠️ Unauthorized message from: {from_number}")
                 logger.info(f"Authorized numbers: {AUTHORIZED_WA_IDS}")
+                whatsapp_service.send_message(f"❌ Unauthorized number: {from_number}. Please use an authorized number.")
                 continue
             
-            # Process text messages only
-            if message_type == "text":
-                text_body = message.get("text", {}).get("body", "")
-                logger.info(f"📝 Processing message: {text_body}")
-                
-                # Parse attendance message
-                parsed_data = parse_attendance_message(text_body)
-                logger.info(f"🔍 Parsed data: {parsed_data}")
-                
-                if parsed_data:
-                    # Update attendance records
-                    today = datetime.now(pytz.timezone("Asia/Kolkata")).strftime("%Y-%m-%d")
-                    success, current_records = update_attendance_records_with_status(today, parsed_data)
-                    
-                    if success:
-                        # Create detailed confirmation message
-                        response_lines = ["✅ Attendance Updated Successfully!", ""]
-                        
-                        # Show what was updated
-                        response_lines.append("📝 Updates Made:")
-                        for name, data in parsed_data.items():
-                            if data.get("status") == "absent":
-                                response_lines.append(f"• {name.capitalize()} → Marked as Absent")
-                            else:
-                                action = "IN" if data.get("type") == "in" else "OUT"
-                                response_lines.append(f"• {name.capitalize()} → {action} at {data.get('time')}")
-                        
-                        response_lines.append("")
-                        response_lines.append("📊 Current Status for Today:")
-                        
-                        # Show current complete records
-                        for name, record in current_records.items():
-                            if record.status == "absent":
-                                response_lines.append(f"❌ {name.capitalize()} - Absent")
-                            else:
-                                in_time = record.in_time or "Not marked"
-                                out_time = record.out_time or "Not marked"
-                                response_lines.append(f"👤 {name.capitalize()} - IN: {in_time} | OUT: {out_time}")
-                        
-                        response_msg = "\n".join(response_lines)
-                        success = whatsapp_service.send_message(response_msg)
-                        
-                        if success:
-                            logger.info(f"✅ Confirmation sent for: {list(parsed_data.keys())}")
-                        else:
-                            logger.error("❌ Failed to send confirmation message")
-                            
-                    else:
-                        error_msg = "❌ Failed to update attendance. Please try again."
-                        whatsapp_service.send_message(error_msg)
-                        logger.error("❌ Failed to update attendance records")
-                else:
-                    # Send help message for invalid format
-                    help_msg = """❓ Invalid format. Please use:
+            if message_type != "text":
+                logger.info(f"⏭️ Ignoring non-text message type: {message_type}")
+                whatsapp_service.send_message(f"❌ Only text messages are supported, received: {message_type}")
+                continue
+            
+            text_body = message.get("text", {}).get("body", "")
+            logger.info(f"📝 Processing message: {text_body}")
+            
+            parsed_data = parse_attendance_message(text_body)
+            logger.info(f"🔍 Parsed data: {parsed_data}")
+            
+            if not parsed_data:
+                help_msg = """❓ Invalid format. Please use:
 
 📝 Format examples:
 • kishan - 10 - in, sanat - 9:30 - in
@@ -150,93 +121,46 @@ kishan - 9 - in, sanat - 10:30 - out, akshay - absent
 
 ⏰ Time formats: 9, 09:00, 10:30, 16:45
 📅 Updates same day record automatically"""
-                    
-                    whatsapp_service.send_message(help_msg)
-                    logger.info(f"📤 Sent help message for invalid format: {text_body}")
-            else:
-                logger.info(f"⏭️ Ignoring non-text message type: {message_type}")
-            
-    except Exception as e:
-        logger.error(f"❌ Error processing messages: {e}")
-        import traceback
-        logger.error(f"Full traceback: {traceback.format_exc()}")
-
-def process_messages(value: dict):
-    """Process incoming WhatsApp messages"""
-    try:
-        messages = value.get("messages", [])
-        
-        for message in messages:
-            # Extract message details
-            from_number = message.get("from", "")
-            message_type = message.get("type", "")
-            
-            # Check if sender is authorized
-            if from_number not in AUTHORIZED_WA_IDS:
-                logger.warning(f"Unauthorized message from: {from_number}")
+                whatsapp_service.send_message(help_msg)
+                logger.info(f"📤 Sent help message for invalid format: {text_body}")
                 continue
             
-            # Process text messages only
-            if message_type == "text":
-                text_body = message.get("text", {}).get("body", "")
-                logger.info(f"Processing message from {from_number}: {text_body}")
-                
-                # Parse attendance message
-                parsed_data = parse_attendance_message(text_body)
-                
-                if parsed_data:
-                    # Update attendance records
-                    today = datetime.now(pytz.timezone("Asia/Kolkata")).strftime("%Y-%m-%d")
-                    success, current_records = update_attendance_records_with_status(today, parsed_data)
-                    
-                    if success:
-                        # Create detailed confirmation message
-                        response_lines = ["✅ Attendance Updated Successfully!", ""]
-                        
-                        # Show what was updated
-                        response_lines.append("📝 Updates Made:")
-                        for name, data in parsed_data.items():
-                            if data.get("status") == "absent":
-                                response_lines.append(f"• {name.capitalize()} → Marked as Absent")
-                            else:
-                                action = "IN" if data.get("type") == "in" else "OUT"
-                                response_lines.append(f"• {name.capitalize()} → {action} at {data.get('time')}")
-                        
-                        response_lines.append("")
-                        response_lines.append("📊 Current Status for Today:")
-                        
-                        # Show current complete records
-                        for name, record in current_records.items():
-                            if record.status == "absent":
-                                response_lines.append(f"❌ {name.capitalize()} - Absent")
-                            else:
-                                in_time = record.in_time or "Not marked"
-                                out_time = record.out_time or "Not marked"
-                                response_lines.append(f"👤 {name.capitalize()} - IN: {in_time} | OUT: {out_time}")
-                        
-                        response_msg = "\n".join(response_lines)
-                        whatsapp_service.send_message(response_msg)
-                        logger.info(f"Attendance updated successfully for: {list(parsed_data.keys())}")
+            today = datetime.now(pytz.timezone("Asia/Kolkata")).strftime("%Y-%m-%d")
+            success, current_records = update_attendance_records_with_status(today, parsed_data)
+            
+            if success:
+                response_lines = ["✅ Attendance Updated Successfully!", ""]
+                response_lines.append("📝 Updates Made:")
+                for name, data in parsed_data.items():
+                    if data.get("status") == "absent":
+                        response_lines.append(f"• {name.capitalize()} → Marked as Absent")
                     else:
-                        whatsapp_service.send_message("❌ Failed to update attendance. Please try again.")
-                        logger.error("Failed to update attendance records")
+                        action = "IN" if data.get("type") == "in" else "OUT"
+                        response_lines.append(f"• {name.capitalize()} → {action} at {data.get('time')}")
+                
+                response_lines.append("")
+                response_lines.append("📊 Current Status for Today:")
+                for name, record in current_records.items():
+                    if record.status == "absent":
+                        response_lines.append(f"❌ {name.capitalize()} - Absent")
+                    else:
+                        in_time = record.in_time or "Not marked"
+                        out_time = record.out_time or "Not marked"
+                        response_lines.append(f"👤 {name.capitalize()} - IN: {in_time} | OUT: {out_time}")
+                
+                response_msg = "\n".join(response_lines)
+                success = whatsapp_service.send_message(response_msg)
+                
+                if success:
+                    logger.info(f"✅ Confirmation sent for: {list(parsed_data.keys())}")
                 else:
-                    # Send help message for invalid format
-                    help_msg = """❓ Invalid format. Please use:
-
-📝 Format examples:
-• kishan 10 in, sanat 9:30 in
-• kishan 16 out
-• akshay absent
-
-💡 Multiple entries (comma or new line):
-kishan 9 in, sanat 10:30 out, akshay absent
-
-⏰ Time formats: 9, 09:00, 10:30, 16:45
-📅 Updates same day record automatically"""
-                    
-                    whatsapp_service.send_message(help_msg)
-                    logger.info(f"Sent help message for invalid format: {text_body}")
+                    logger.error("❌ Failed to send confirmation message")
+                    whatsapp_service.send_message("❌ Failed to send confirmation. Attendance updated.")
+            else:
+                error_msg = "❌ Failed to update attendance. Please try again."
+                whatsapp_service.send_message(error_msg)
+                logger.error("❌ Failed to update attendance records")
             
     except Exception as e:
-        logger.error(f"Error processing messages: {e}")
+        logger.error(f"❌ Error processing messages: {e}", exc_info=True)
+        whatsapp_service.send_message(f"❌ Error processing message: {str(e)}. Please try again.")

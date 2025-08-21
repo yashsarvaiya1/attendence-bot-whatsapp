@@ -1,4 +1,3 @@
-# services/scheduler.py
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from datetime import datetime
@@ -43,7 +42,6 @@ class SchedulerService:
 
             attendance = DailyAttendance(**doc)
             
-            # Create comprehensive summary
             summary_lines = [
                 f"📊 DAILY ATTENDANCE SUMMARY",
                 f"📅 Date: {today}",
@@ -55,7 +53,6 @@ class SchedulerService:
             if not attendance.records:
                 summary_lines.append("❌ No attendance records submitted today.")
             else:
-                # Separate present and absent
                 present_records = []
                 absent_records = []
                 incomplete_records = []
@@ -64,36 +61,30 @@ class SchedulerService:
                     if record.status == "absent":
                         absent_records.append(name.capitalize())
                     elif record.in_time and record.out_time:
-                        # Complete record
                         present_records.append(f"{name.capitalize()}: {record.in_time} → {record.out_time}")
                     else:
-                        # Incomplete record
                         in_time = record.in_time or "❓"
                         out_time = record.out_time or "❓"
                         incomplete_records.append(f"{name.capitalize()}: IN {in_time} | OUT {out_time}")
                 
-                # Add complete records
                 if present_records:
                     summary_lines.append("✅ COMPLETE RECORDS:")
                     for record in present_records:
                         summary_lines.append(f"  • {record}")
                     summary_lines.append("")
                 
-                # Add incomplete records
                 if incomplete_records:
                     summary_lines.append("⚠️ INCOMPLETE RECORDS:")
                     for record in incomplete_records:
                         summary_lines.append(f"  • {record}")
                     summary_lines.append("")
                 
-                # Add absent records
                 if absent_records:
                     summary_lines.append("❌ ABSENT:")
                     for name in absent_records:
                         summary_lines.append(f"  • {name}")
                     summary_lines.append("")
                 
-                # Add statistics
                 summary_lines.append("📈 STATISTICS:")
                 summary_lines.append(f"  • Present: {len(present_records) + len(incomplete_records)}")
                 summary_lines.append(f"  • Absent: {len(absent_records)}")
@@ -138,7 +129,7 @@ class SchedulerService:
             # 5:30 PM daily summary
             self.scheduler.add_job(
                 self.send_summary,
-                trigger=CronTrigger(hour=00, minute=16, timezone=self.timezone),
+                trigger=CronTrigger(hour=00, minute=42, timezone=self.timezone),
                 id="daily_summary",
                 replace_existing=True
             )
